@@ -374,6 +374,29 @@ with tempfile.TemporaryDirectory(prefix="jarvis-dashboard-") as directory:
     run(clone, "git", "config", "--unset-all", "remote.origin.fetch", "^\\^")
     assert cached(FAULT="clean|process")[2]["cached_upstream"] == level
 
+    # A clean project paused without a note must not suggest reading a note at either width.
+    def next_text(cwd):
+        lines = dashboard(cwd, "--plain").decode().splitlines()
+        return next(line[12:].strip() for line in lines if line.strip().startswith("NEXT "))
+
+    run(clone, BIN, "pause")
+    assert next_text(clone) == "j resume 1", next_text(clone)
+    narrow_empty = terminal_lines(clone, 44)
+    assert any(line == "  NEXT      j resume 1" for line in narrow_empty), narrow_empty
+
+    # With a saved note, both widths keep the note hint.
+    run(clone, BIN, "pause", "Finish docs")
+    assert next_text(clone) == "j resume 1   /   read note", next_text(clone)
+    narrow_noted = terminal_lines(clone, 44)
+    assert any(line == "  NEXT      j resume 1  /  note" for line in narrow_noted), narrow_noted
+
+    # A changed revision is still named first even when a saved note is present.
+    run(clone, "git", "commit", "-q", "--allow-empty", "-m", "advance")
+    run(clone, "git", "push", "-q", "origin", "main")
+    assert next_text(clone) == "j resume 1   /   revision changed", next_text(clone)
+    narrow_changed = terminal_lines(clone, 44)
+    assert any(line == "  NEXT      j resume 1  /  changed" for line in narrow_changed), narrow_changed
+
     # Trace the synthetic dashboard commands only. A blocked request is also a failure.
     names = {event["name"] for event in map(json.loads, trace.read_text().splitlines())
              if event["event"] == "cmd_name"}
