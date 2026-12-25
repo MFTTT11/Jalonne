@@ -555,3 +555,48 @@ with tempfile.TemporaryDirectory(prefix="jarvis-presence-") as directory:
             failed = report(name, cwd=repo, code=2)
             assert "error_code" in failed and "state_exists" not in failed, (damage, failed)
     print("ok JSON separates a missing state directory from an empty history")
+
+# Directional marks stay visibly escaped in plain text while letters and JSON stay intact.
+with tempfile.TemporaryDirectory(prefix="jarvis-bidi-") as directory:
+    home = Path(directory).resolve()
+    env = dict(PATH=os.environ["PATH"], HOME=str(home), LC_ALL="C",
+               GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
+               XDG_STATE_HOME=str(home / "state"))
+    marks = ("\u061c", "\u200e", "\u200f")
+    escapes = (b"\\u061c", b"\\u200e", b"\\u200f")
+    scripts = ("\u0645\u0634\u0631\u0648\u0639", "\u05e9\u05dc\u05d5\u05dd")
+    sample = f"{scripts[0]}\u061c-{scripts[1]}\u200e-\u200fend"
+    branch = f"topic-{sample}"
+    note = f"note-{sample}"
+    repo = home / f"dir-{sample}"
+    git(home, "init", "-q", "-b", branch, repo)
+    saved = report("pause", note, cwd=repo)["session"]
+    assert saved["note"] == note
+    assert saved["branch"] == branch
+    assert saved["root"] == str(repo)
+
+    resumed_plain = run(home, BIN, "resume")
+    recent_plain = run(home, BIN, "recent")
+    sweep_plain = run(home, BIN, "sweep", code=2)
+    for out in (resumed_plain, recent_plain, sweep_plain):
+        for mark in marks:
+            assert mark.encode() not in out, (mark, out)
+        for esc in escapes:
+            assert esc in out, (esc, out)
+        for word in scripts:
+            assert word.encode() in out, (word, out)
+    # Plain resume shows escaped marks in the path, branch and note lines.
+    lines = {line.split()[0]: line for line in resumed_plain.splitlines() if line.strip()}
+    for field in (b"RESUME", b"Saved", b"Now", b"Note"):
+        for esc in escapes:
+            assert esc in lines[field], (field, esc, lines[field])
+        for word in scripts:
+            assert word.encode() in lines[field], (field, word, lines[field])
+
+    resumed_json = report("resume")["session"]
+    recent_json = report("recent")["sessions"][0]
+    sweep_json = report("sweep", code=2)["projects"][0]["saved"]
+    assert resumed_json["note"] == note
+    for item in (resumed_json, recent_json, sweep_json):
+        assert item["branch"] == branch and item["root"] == str(repo)
+    print("ok bidi marks U+061C, U+200E and U+200F stay escaped in plain output")
