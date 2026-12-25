@@ -503,6 +503,42 @@ with tempfile.TemporaryDirectory(prefix="jalonne-packaging-") as directory:
     assert installed.is_symlink()
     print("ok source rebuild, staged install, removal and command collisions")
 
+    # Extracting a source archive whose files carry older timestamps over an older
+    # build must not silently install the outdated ./j binary.
+    stale_tree = tmp / "stale tree"
+    shutil.copytree(checkout, stale_tree)
+    (stale_tree / "VERSION").write_text("0.0.1\n")
+    run("make", "clean", cwd=stale_tree)
+    run("make", "j", cwd=stale_tree)
+    assert run(stale_tree / "j", "--version").decode().strip() == "Jalonne 0.0.1"
+    old_mtime = (stale_tree / "j").stat().st_mtime - 3600
+    with tarfile.open(source) as tar:
+        for member in tar.getmembers():
+            if not member.isfile():
+                continue
+            rel = Path(member.name).relative_to(prefix)
+            dest = stale_tree / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(tar.extractfile(member).read())
+            os.utime(dest, (old_mtime, old_mtime))
+    shutil.copyfile(ROOT / "scripts/local-install.sh", stale_tree / "scripts/local-install.sh")
+    assert (stale_tree / "VERSION").read_text().strip() == version
+    stale_prefix = tmp / "stale prefix"
+    proc = sp.run(["make", f"PREFIX={stale_prefix}", "install"], cwd=stale_tree, env=env,
+                  timeout=60, capture_output=True, text=True)
+    assert proc.returncode != 0, proc
+    assert "does not match VERSION" in proc.stderr and "make clean" in proc.stderr, proc.stderr
+    assert not (stale_prefix / "bin/j").exists()
+    # A staged DESTDIR install of a cross-compiled binary that cannot run on the host still works.
+    cross_tree = tmp / "cross tree"
+    shutil.copytree(stale_tree, cross_tree)
+    (cross_tree / "j").write_bytes(b"\x7fELFnot-a-host-binary")
+    (cross_tree / "j").chmod(0o755)
+    cross_stage = tmp / "cross stage"
+    run("make", "PREFIX=/usr/local", f"DESTDIR={cross_stage}", "install", cwd=cross_tree)
+    assert (cross_stage / "usr/local/bin/j").read_bytes() == b"\x7fELFnot-a-host-binary"
+    print("ok stale ./j refused after older-mtime extract and staged cross-binary DESTDIR works")
+
     # Advice about PATH, with only the tools the script needs so no real j interferes.
     tools_only = tmp / "path tools"
     tools_only.mkdir()

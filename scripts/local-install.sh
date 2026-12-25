@@ -32,8 +32,24 @@ advise() {
         'See "Put j on your PATH" in docs/distribution.md.'
 }
 
+check_version() {
+    expected=${VERSION:-}
+    if [ -z "$expected" ]; then
+        [ -r VERSION ] || return 0
+        IFS= read -r expected < VERSION || [ -n "$expected" ] || return 0
+    fi
+    if built=$(./j --version 2>/dev/null); then
+        if [ "$built" != "Jalonne $expected" ]; then
+            fail "Refusing to install ./j ($built): it does not match VERSION ($expected). Run make clean && make, then run make install again."
+        fi
+    elif [ -z "$DESTDIR" ]; then
+        fail "Refusing to install ./j: could not verify it matches VERSION ($expected). Run make clean && make, then run make install again."
+    fi
+}
+
 case "$1" in
     install)
+        check_version
         mkdir -p "$dir"
         if [ -e "$target" ] || [ -L "$target" ]; then
             fail "Refusing to overwrite $target. Check the existing command first. To upgrade, see docs/distribution.md."
